@@ -1,0 +1,11 @@
+environment:
+  name: dev
+  project: <your-cdf-project>
+  validation-type: dev
+  selected:
+  - argus_ai
+
+variables:
+  modules:
+    argus_ai:
+      schemaSpace: argus_ai_schema_space

@@ -1,0 +1,76 @@
+space: {{ schemaSpace }}
+externalId: ArgusAILogChunkFile
+properties:
+  source_file_external_id:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Source File External ID
+  run_start_time:
+    type:
+      list: false
+      type: timestamp
+    nullable: true
+    name: Run Start Time
+  run_end_time:
+    type:
+      list: false
+      type: timestamp
+    nullable: true
+    name: Run End Time
+  run_status:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Run Status
+  error_count:
+    type:
+      list: false
+      type: int32
+    nullable: true
+    name: Error Count
+  warning_count:
+    type:
+      list: false
+      type: int32
+    nullable: true
+    name: Warning Count
+  line_count:
+    type:
+      list: false
+      type: int32
+    nullable: true
+    name: Line Count
+  extraction_pipeline_eid:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Extraction Pipeline External ID
+  pi_server_host:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: PI Server Host
+  pi_server_member:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: PI Server Member
+constraints:
+  requiresCogniteFile:
+    constraintType: requires
+    require:
+      type: container
+      space: cdf_cdm
+      externalId: CogniteFile
+indexes: {}

@@ -1,0 +1,17 @@
+- externalId: argus_ai_log_analyzer
+  name: Argus AI Log Analyzer
+  description: Sends LogChunkFile content to an Atlas AI agent for analysis and stores structured results as CDM LogAnalysis nodes.
+  owner: Argus AI
+  functionPath: "handler.py"
+  metadata:
+    version: "0.1"
+  runtime: py311
+
+- externalId: argus_ai_log_chopper
+  name: Argus AI Log Chopper
+  description: Monitors a filtered extractor log file for changes, segments it into per-run chunks using start/end markers, and uploads each chunk as a CDM LogChunkFile node with extracted metadata.
+  owner: Argus AI
+  functionPath: "handler.py"
+  metadata:
+    version: "0.1"
+  runtime: py311

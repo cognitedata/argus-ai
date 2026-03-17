@@ -1,0 +1,22 @@
+space: {{ schemaSpace }}
+externalId: ArgusAIConfigFile
+properties:
+  UUID:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    immutable: false
+    nullable: true
+    autoIncrement: false
+  ext_pipeline_eid:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    immutable: false
+    nullable: true
+    autoIncrement: false
+    name: Extraction Pipeline Ext Id
+constraints: {}
+indexes: {}

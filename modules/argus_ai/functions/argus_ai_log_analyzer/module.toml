@@ -1,0 +1,5 @@
+[cdf_toolkit]
+package_id = "tk:functions"
+
+[variables]
+functionExternalId = "log_analyzer"

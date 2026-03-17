@@ -1,0 +1,81 @@
+space: {{ schemaSpace }}
+externalId: ArgusAILogAnalysis
+properties:
+  title:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Title
+  summary:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Summary
+  extended_description:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Extended Description
+  category:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Category
+  severity:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Severity
+  root_cause:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Root Cause
+  recommended_action:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Recommended Action
+  source_chunk_external_id:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Source Chunk External ID
+  extraction_pipeline_eid:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Extraction Pipeline External ID
+  agent_external_id:
+    type:
+      list: false
+      collation: ucs_basic
+      type: text
+    nullable: true
+    name: Agent External ID
+constraints:
+  requiresCogniteActivity:
+    constraintType: requires
+    require:
+      type: container
+      space: cdf_cdm
+      externalId: CogniteActivity
+indexes: {}

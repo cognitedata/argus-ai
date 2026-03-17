@@ -1,0 +1,81 @@
+space: {{ schemaSpace }}
+externalId: ArgusAILogAnalysis
+name: Argus AI Log Analysis
+description: AI-generated analysis of an extractor log run chunk, extending CogniteActivity.
+implements:
+- space: cdf_cdm
+  externalId: CogniteActivity
+  version: v1
+  type: view
+version: v1
+properties:
+  title:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: title
+    name: Title
+  summary:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: summary
+    name: Summary
+  extended_description:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: extended_description
+    name: Extended Description
+  category:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: category
+    name: Category
+  severity:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: severity
+    name: Severity
+  root_cause:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: root_cause
+    name: Root Cause
+  recommended_action:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: recommended_action
+    name: Recommended Action
+  source_chunk_external_id:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: source_chunk_external_id
+    name: Source Chunk External ID
+  extraction_pipeline_eid:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: extraction_pipeline_eid
+    name: Extraction Pipeline External ID
+  agent_external_id:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: agent_external_id
+    name: Agent External ID

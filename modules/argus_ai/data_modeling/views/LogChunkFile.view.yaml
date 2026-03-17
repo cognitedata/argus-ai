@@ -1,0 +1,81 @@
+space: {{ schemaSpace }}
+externalId: ArgusAILogChunkFile
+name: Argus AI Log Chunk File
+description: Segmented chunk of extractor log output for a single run.
+implements:
+- space: cdf_cdm
+  externalId: CogniteFile
+  version: v1
+  type: view
+version: v1
+properties:
+  source_file_external_id:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: source_file_external_id
+    name: Source File External ID
+  run_start_time:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: run_start_time
+    name: Run Start Time
+  run_end_time:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: run_end_time
+    name: Run End Time
+  run_status:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: run_status
+    name: Run Status
+  error_count:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: error_count
+    name: Error Count
+  warning_count:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: warning_count
+    name: Warning Count
+  line_count:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: line_count
+    name: Line Count
+  extraction_pipeline_eid:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: extraction_pipeline_eid
+    name: Extraction Pipeline External ID
+  pi_server_host:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: pi_server_host
+    name: PI Server Host
+  pi_server_member:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogChunkFile
+      type: container
+    containerPropertyIdentifier: pi_server_member
+    name: PI Server Member

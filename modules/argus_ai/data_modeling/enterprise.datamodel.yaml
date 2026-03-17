@@ -1,0 +1,14 @@
+space: {{ schemaSpace }}
+externalId: ArgusAI_model
+name: Argus AI model
+description: Argus AI data model for extractor log analysis
+version: v1
+views:
+- space: {{ schemaSpace }}
+  externalId: ArgusAILogChunkFile
+  version: v1
+  type: view
+- space: {{ schemaSpace }}
+  externalId: ArgusAILogAnalysis
+  version: v1
+  type: view
