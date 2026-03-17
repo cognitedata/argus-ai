@@ -1,0 +1,11 @@
+[library]
+title = "Argus AI"
+description = "AI-driven extractor log analysis — segments extractor logs into per-run chunks and generates structured root cause analyses using Atlas AI."
+
+[packages.argus_ai]
+id = "dp:argus_ai"
+title = "Argus AI Extractor Analysis"
+description = "Deploys a data model and two CDF Functions for AI-driven extractor log segmentation and root cause analysis."
+modules = [
+    "argus_ai"
+]

@@ -1,0 +1,4 @@
+[module]
+title = "Argus AI Extractor Analysis"
+id = "dp:argus_ai:main"
+package_id = "dp:argus_ai"

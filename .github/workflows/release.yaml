@@ -16,10 +16,14 @@ jobs:
       - name: Create packages.zip
         run: |
           cd modules
-          zip -r ../packages.zip argus_ai/
+          zip -r ../packages.zip packages.toml argus_ai/
 
       - name: Compute checksum
-        run: sha256sum packages.zip | tee checksum.txt
+        id: checksum
+        run: |
+          HASH=$(sha256sum packages.zip | cut -d' ' -f1)
+          echo "sha256:$HASH" | tee checksum.txt
+          echo "hash=sha256:$HASH" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -27,4 +31,6 @@ jobs:
           files: |
             packages.zip
             checksum.txt
+          body: |
+            **Checksum:** `${{ steps.checksum.outputs.hash }}`
           generate_release_notes: true

@@ -1,6 +1,6 @@
-# Argus AI Toolkit
+# Argus AI
 
-A centrally governed [Cognite Toolkit](https://docs.cognite.com/cdf/deploy/cdf_toolkit/) module for AI-driven extractor log analysis. Deploys CDF Functions and a data model that segments extractor logs into per-run chunks and generates structured root cause analyses using Atlas AI.
+AI-driven extractor log analysis. Deploys CDF Functions and a data model that segments extractor logs into per-run chunks and generates structured root cause analyses using Atlas AI.
 
 ## What gets deployed
 
@@ -14,22 +14,17 @@ A centrally governed [Cognite Toolkit](https://docs.cognite.com/cdf/deploy/cdf_t
 
 ## Usage as a Toolkit Library
 
-Client projects import this module via their `cdf.toml`:
+Client projects import this module via their `cdf.toml` (requires Toolkit >= 0.7.0):
 
 ```toml
-[cdf]
-default_organization_dir = ""
-default_env = "dev"
-
-[modules]
-version = "0.7.84"
-
 [library.argus-ai]
-url = "https://github.com/<org>/argus-ai-toolkit/releases/download/<version>/packages.zip"
+url = "https://github.com/<org>/argus-ai/releases/download/<version>/packages.zip"
 checksum = "sha256:<from-release-checksum.txt>"
 ```
 
-Then configure the module variables in `config.<env>.yaml`:
+Then run `cdf modules add` to interactively select the Argus AI module.
+
+Configure the module variables in `config.<env>.yaml`:
 
 ```yaml
 environment:
