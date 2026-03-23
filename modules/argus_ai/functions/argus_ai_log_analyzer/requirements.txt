@@ -1,1 +1,2 @@
 cognite-sdk>=7.91,<8.0
+pyyaml

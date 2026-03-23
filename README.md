@@ -113,4 +113,4 @@ git push origin v1.0.0
 
 ## Reference data
 
-The `modules/argus_ai/data/extractor_rca_catalog.yaml` file contains a structured catalog of known PI extractor root causes, log signatures, and mitigations.
+The `modules/argus_ai/functions/argus_ai_log_analyzer/extractor_rca_catalog.yaml` file contains a structured catalog of known PI extractor root causes, log signatures, and mitigations. It is loaded dynamically by the analyzer handler at runtime and also drives the `root_cause_code` enum values in the data model.
