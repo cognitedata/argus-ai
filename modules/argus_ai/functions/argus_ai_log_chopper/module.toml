@@ -2,4 +2,4 @@
 package_id = "tk:functions"
 
 [variables]
-functionExternalId = "log_chopper"
+functionExternalId = "argus_ai_log_chopper"

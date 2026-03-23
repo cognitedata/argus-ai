@@ -24,25 +24,104 @@ properties:
     name: Extended Description
   category:
     type:
-      list: false
-      collation: ucs_basic
-      type: text
+      type: enum
+      values:
+        connectivity:
+          name: Connectivity
+        authentication:
+          name: Authentication
+        configuration:
+          name: Configuration
+        timeout:
+          name: Timeout
+        data_quality:
+          name: Data Quality
+        resource:
+          name: Resource
+        unknown:
+          name: Unknown
+        no_issues:
+          name: No Issues
+      unknownValue: unknown
     nullable: true
     name: Category
   severity:
     type:
-      list: false
-      collation: ucs_basic
-      type: text
+      type: enum
+      values:
+        critical:
+          name: Critical
+        high:
+          name: High
+        medium:
+          name: Medium
+        low:
+          name: Low
+      unknownValue: medium
     nullable: true
     name: Severity
-  root_cause:
+  root_cause_code:
+    type:
+      type: enum
+      values:
+        GEN_NET_01:
+          name: Network Connectivity Failure
+          description: TCP/socket errors, connection resets, or HTTP stream copy failures between the extractor host and CDF or the source system.
+        GEN_AUTH_01:
+          name: Authentication / Authorization Failure
+          description: Extractor obtains a token but the token is invalid for the project, or the service account lacks the required CDF capabilities.
+        GEN_TIMEOUT_01:
+          name: CDF API Timeout / Throttling
+          description: Requests to the CDF API exceed the configured HTTP timeout or trigger rate limits, typically caused by oversized payloads or network latency.
+        GEN_CONFIG_01:
+          name: Misconfiguration
+          description: The extractor config file contains syntax errors, unsupported version declarations, incorrect project/host values, or state store mismatches.
+        GEN_VERSION_01:
+          name: Outdated Extractor Version
+          description: The deployed extractor version predates fixes for known bugs in state management, backfill/frontfill logic, or network handling.
+        PI_DMS_01:
+          name: DMS-Backed Time Series Updated via Legacy API
+          description: The extractor attempts to update protected fields on DMS-backed time series using the legacy /timeseries/update endpoint.
+        PI_QUEUE_01:
+          name: PI Data Archive Queue Overflow
+          description: The PI server's client-bound update queues are saturated, causing permanent data loss unrecoverable via streaming.
+        PI_TYPE_01:
+          name: PI Tag Type Mismatch
+          description: PI tags expose a point type that does not match the existing CDF time series definition.
+        PI_TIMESTAMP_01:
+          name: Out-of-Range / Sentinel Timestamp
+          description: PI tags contain a sentinel timestamp outside the extractor's or CDF's supported time range.
+        PI_STATE_01:
+          name: State Store Corruption / Mismatch
+          description: The extractor's state store contains stale, corrupted, or mismatched extraction state.
+        PI_BACKFILL_01:
+          name: Backfill Not Progressing
+          description: Backfill stops, resets to an unexpected date, or does not cover the expected historical range.
+        PI_FRONTFILL_01:
+          name: Frontfill Gap After Downtime
+          description: After restart following an outage, frontfill does not cover the full downtime gap, leaving holes in CDF time series.
+        PI_META_01:
+          name: Metadata Overwrite Conflict
+          description: The extractor's periodic metadata sync overwrites metadata fields previously set by other tools or scripts.
+        PI_CONN_01:
+          name: PI Server Connection Loss
+          description: The extractor loses its connection to the PI server at runtime, causing streaming to stop and data gaps.
+        PI_AUTH_PI_01:
+          name: PI Server Authentication Failure
+          description: The extractor cannot authenticate to the PI server due to wrong credentials or auth misconfiguration.
+        UNKNOWN:
+          name: Unknown
+          description: Root cause could not be determined from the available log data.
+      unknownValue: UNKNOWN
+    nullable: true
+    name: Root Cause Code
+  root_cause_description:
     type:
       list: false
       collation: ucs_basic
       type: text
     nullable: true
-    name: Root Cause
+    name: Root Cause Description
   recommended_action:
     type:
       list: false

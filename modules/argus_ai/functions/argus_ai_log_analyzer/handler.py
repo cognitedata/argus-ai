@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import re
 from enum import Enum
+from pathlib import Path
 from urllib.request import urlopen
 
+import yaml
 from cognite.client import CogniteClient
 from cognite.client.data_classes.agents import Message
 from cognite.client.data_classes.data_modeling import (
@@ -35,6 +37,28 @@ class AnalysisSeverity(str, Enum):
     medium = "medium"
     low = "low"
 
+
+def _load_rca_catalog() -> dict[str, str]:
+    """Load the RCA catalog from the YAML file packaged alongside this handler."""
+    catalog_path = Path(__file__).parent / "extractor_rca_catalog.yaml"
+    with open(catalog_path) as f:
+        data = yaml.safe_load(f)
+    catalog = {}
+    for section in data.get("pi_extractor_root_cause_catalog", {}).values():
+        for entry in section:
+            catalog[entry["code"]] = entry["name"]
+    return catalog
+
+
+ROOT_CAUSE_CATALOG = _load_rca_catalog()
+
+VALID_ROOT_CAUSE_CODES = set(ROOT_CAUSE_CATALOG) | {"UNKNOWN"}
+
+
+def _format_catalog_for_prompt() -> str:
+    return "\n".join(f"  {code}: {name}" for code, name in ROOT_CAUSE_CATALOG.items())
+
+
 PROMPT_TEMPLATE = """\
 Analyze this extractor log from pipeline {pipeline_eid}.
 The run status was: {run_status} ({error_count} errors, {warning_count} warnings).
@@ -45,8 +69,12 @@ Respond ONLY with a JSON object (no markdown fences, no explanation) with these 
 - extended_description: detailed analysis of what happened and why
 - category: one of [connectivity, authentication, configuration, timeout, data_quality, resource, unknown, no_issues]
 - severity: one of [critical, high, medium, low]
-- root_cause: identified root cause
+- root_cause_code: one of the catalog codes listed below, or "UNKNOWN" if none match
+- root_cause_description: free-text explanation of the identified root cause
 - recommended_action: suggested remediation steps
+
+Root cause catalog codes:
+{rca_catalog}
 
 Log content:
 {log_content}"""
@@ -109,6 +137,7 @@ def handle(client: CogniteClient, data: dict) -> dict:
                 run_status=chunk_props.get("run_status", "unknown"),
                 error_count=chunk_props.get("error_count", 0),
                 warning_count=chunk_props.get("warning_count", 0),
+                rca_catalog=_format_catalog_for_prompt(),
                 log_content=content,
             )
 
@@ -239,7 +268,8 @@ ANALYSIS_DEFAULTS = {
     "extended_description": "",
     "category": AnalysisCategory.unknown.value,
     "severity": AnalysisSeverity.medium.value,
-    "root_cause": "",
+    "root_cause_code": "UNKNOWN",
+    "root_cause_description": "",
     "recommended_action": "",
 }
 
@@ -283,6 +313,12 @@ def _parse_agent_response(text: str | None) -> dict:
     except ValueError:
         result["severity"] = ANALYSIS_DEFAULTS["severity"]
 
+    code = result.get("root_cause_code", "UNKNOWN")
+    if code not in VALID_ROOT_CAUSE_CODES:
+        if not result.get("root_cause_description"):
+            result["root_cause_description"] = code
+        result["root_cause_code"] = "UNKNOWN"
+
     return result
 
 
@@ -303,7 +339,8 @@ def _no_issues_analysis() -> dict:
         "extended_description": "",
         "category": AnalysisCategory.no_issues.value,
         "severity": None,
-        "root_cause": "N/A",
+        "root_cause_code": "UNKNOWN",
+        "root_cause_description": "N/A",
         "recommended_action": "N/A",
     }
 
@@ -349,7 +386,8 @@ def _create_analysis_node(
                     "extended_description": analysis["extended_description"],
                     "category": analysis["category"],
                     "severity": analysis["severity"],
-                    "root_cause": analysis["root_cause"],
+                    "root_cause_code": analysis["root_cause_code"],
+                    "root_cause_description": analysis["root_cause_description"],
                     "recommended_action": analysis["recommended_action"],
                     "source_chunk_external_id": chunk_eid,
                     "extraction_pipeline_eid": chunk_props.get(

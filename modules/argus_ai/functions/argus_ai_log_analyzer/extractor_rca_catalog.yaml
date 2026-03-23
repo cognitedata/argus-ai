@@ -1,0 +1,143 @@
+pi_extractor_root_cause_catalog:
+
+  generic:
+    - code: GEN_NET_01
+      name: Network Connectivity Failure
+      description: >
+        TCP/socket errors, connection resets, or HTTP stream copy failures
+        between the extractor host and CDF or the source system.
+      typical_log_signatures:
+        - "Error while copying content to a stream"
+        - "SocketException"
+        - "A connection that was expected to be kept alive was closed"
+
+    - code: GEN_AUTH_01
+      name: Authentication / Authorization Failure
+      description: >
+        Extractor obtains a token but the token is invalid for the project
+        (401 Unauthorized), or the service account lacks the required CDF
+        capabilities (e.g., timeseries:read/write).
+
+    - code: GEN_TIMEOUT_01
+      name: CDF API Timeout / Throttling
+      description: >
+        Requests to the CDF API exceed the configured HTTP timeout or trigger
+        rate limits (408 Request Timeout), typically caused by oversized
+        payloads or network latency.
+      mitigation: "Reduce cdf-chunking: data-point-time-series in extractor config."
+
+    - code: GEN_CONFIG_01
+      name: Misconfiguration
+      description: >
+        The extractor config file contains syntax errors, unsupported version
+        declarations, incorrect project/host values, or a mismatch between
+        the state store database name and the actual RAW table.
+
+    - code: GEN_VERSION_01
+      name: Outdated Extractor Version
+      description: >
+        The deployed extractor version predates fixes for known bugs in state
+        management, backfill/frontfill logic, or network handling.
+      mitigation: "Upgrade to the current stable release."
+
+  pi_extractor_specific:
+    - code: PI_DMS_01
+      name: DMS-Backed Time Series Updated via Legacy API
+      description: >
+        The extractor attempts to update protected fields (e.g., name,
+        description, unit) on time series backed by DMS instances using the
+        /timeseries/update endpoint. CDF rejects this because such fields
+        must be managed via /models/instances.
+      typical_log_signatures:
+        - "FatalFailure"
+        - "TimeSeries:update"
+      mitigation: "Set space-id in the time-series config section, or disable update-metadata."
+
+    - code: PI_QUEUE_01
+      name: PI Data Archive Queue Overflow
+      description: >
+        The PI server's client-bound update queues (MaxUpdateQueue /
+        TotalUpdateQueue) are saturated, causing permanent data loss.
+        Lost data points are unrecoverable via streaming.
+      typical_log_signatures:
+        - "Loss incident on the Double data pipe: Overflow"
+      mitigation: >
+        Increase MaxUpdateQueue (e.g., 150000) and TotalUpdateQueue
+        (e.g., 500000) on the PI server side; restart PI Data Archive service;
+        use PI Replace Utility for gap recovery.
+
+    - code: PI_TYPE_01
+      name: PI Tag Type Mismatch
+      description: >
+        PI tags expose a point type or value type that does not match the
+        existing CDF time series definition (e.g., string vs. numeric).
+        The extractor unsubscribes affected tags.
+      typical_log_signatures:
+        - "Ignoring N time series with type mismatch"
+      mitigation: "Fix the type at the PI source and restart the extractor."
+
+    - code: PI_TIMESTAMP_01
+      name: Out-of-Range / Sentinel Timestamp
+      description: >
+        PI tags contain or expose a sentinel timestamp (e.g., 12/31/9999
+        23:59:59) that falls outside the extractor's or CDF's supported
+        time range (minimum: 1970-01-01), triggering repeated conversion
+        warnings during frontfill or streaming queries.
+
+    - code: PI_STATE_01
+      name: State Store Corruption / Mismatch
+      description: >
+        The extractor's state store (state.db or RAW) contains stale,
+        corrupted, or mismatched extraction state, causing backfill dates
+        to reset to Epoch (1970), frontfill to skip gaps after downtime,
+        or the extractor to ignore manual state overrides.
+
+    - code: PI_BACKFILL_01
+      name: Backfill Not Progressing
+      description: >
+        Backfill stops, resets to an unexpected date, or does not cover
+        the expected historical range.
+      known_causes:
+        - PI_STATE_01  # State store corruption
+        - PI_QUEUE_01  # Queue overflow
+        - "step-size-hours: 0 causing free backfill overload"
+
+    - code: PI_FRONTFILL_01
+      name: Frontfill Gap After Downtime
+      description: >
+        After the extractor restarts following an outage, frontfill does
+        not cover the full downtime gap, leaving holes in CDF time series.
+        The extractor resumes from the stale state.db timestamp without
+        retroactive fill logic.
+      mitigation: "Use PI Replace Utility to recover missing data windows."
+
+    - code: PI_META_01
+      name: Metadata Overwrite Conflict
+      description: >
+        The extractor's periodic metadata sync (default every 24h) overwrites
+        metadata fields previously set by other tools or scripts, because the
+        PI extractor uses a set (full overwrite) rather than merge strategy.
+      mitigation: "Prefix metadata keys or disable update-metadata in config."
+
+    - code: PI_CONN_01
+      name: PI Server Connection Loss
+      description: >
+        The extractor loses its connection to the PI server at runtime,
+        causing streaming to stop and potentially creating data gaps that
+        frontfill cannot fully recover.
+      typical_log_signatures:
+        - "PIConnectionException: No Connection"
+        - "Loss incident on the String data pipe: SignupDropped"
+      known_causes:
+        - Network instability
+        - PI server restart or failover
+        - Microsoft DCOM hardening blocking PI SDK COM components
+
+    - code: PI_AUTH_PI_01
+      name: PI Server Authentication Failure
+      description: >
+        The extractor cannot authenticate to the PI server due to wrong
+        credentials or Kerberos/native auth misconfiguration. No data is
+        extracted and no recovery is possible without fixing credentials.
+      typical_log_signatures:
+        - "PIConnectionException: [-10734] PINET: Broken Connection"

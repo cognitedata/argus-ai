@@ -44,13 +44,20 @@ properties:
       type: container
     containerPropertyIdentifier: severity
     name: Severity
-  root_cause:
+  root_cause_code:
     container:
       space: {{ schemaSpace }}
       externalId: ArgusAILogAnalysis
       type: container
-    containerPropertyIdentifier: root_cause
-    name: Root Cause
+    containerPropertyIdentifier: root_cause_code
+    name: Root Cause Code
+  root_cause_description:
+    container:
+      space: {{ schemaSpace }}
+      externalId: ArgusAILogAnalysis
+      type: container
+    containerPropertyIdentifier: root_cause_description
+    name: Root Cause Description
   recommended_action:
     container:
       space: {{ schemaSpace }}
