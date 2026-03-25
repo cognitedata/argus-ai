@@ -35,13 +35,14 @@ def get_client() -> tuple[CogniteClient, ClientConfig]:
 
 
 data: Dict[str, Any] = {
-    "agent_external_id": "<your-agent-external-id>",
-    "schema_space": "argus_ai_schema_space",
-    "source_space": "<your-node-space>",
-    "target_space": "<your-node-space>",
-    "extraction_pipeline_eid": "<your-pipeline-external-id>",
-    "max_chunks": -1,
+    "agent_external_id": os.environ["ANALYZER_AGENT_EXTERNAL_ID"],
+    "schema_space": os.environ["ANALYZER_SCHEMA_SPACE"],
+    "source_space": os.environ["ANALYZER_SOURCE_SPACE"],
+    "target_space": os.environ["ANALYZER_TARGET_SPACE"],
+    "extraction_pipeline_eid": os.environ["ANALYZER_EXTRACTION_PIPELINE_EID"],
+    "max_chunks": int(os.getenv("ANALYZER_MAX_CHUNKS", "-1")),
 }
+
 
 
 if __name__ == "__main__":

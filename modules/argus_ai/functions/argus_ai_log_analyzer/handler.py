@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from enum import Enum
-from pathlib import Path
 from urllib.request import urlopen
 
-import yaml
 from cognite.client import CogniteClient
 from cognite.client.data_classes.agents import Message
 from cognite.client.data_classes.data_modeling import (
@@ -15,48 +12,65 @@ from cognite.client.data_classes.data_modeling import (
     NodeOrEdgeData,
     ViewId,
 )
+from cognite.client.data_classes.data_modeling.data_types import Enum as DmsEnum
 from cognite.client.data_classes.filters import Equals
 
 COGNITE_ACTIVITY_SOURCE = ViewId("cdf_cdm", "CogniteActivity", "v1")
 
 
-class AnalysisCategory(str, Enum):
-    connectivity = "connectivity"
-    authentication = "authentication"
-    configuration = "configuration"
-    timeout = "timeout"
-    data_quality = "data_quality"
-    resource = "resource"
-    unknown = "unknown"
-    no_issues = "no_issues"
+def _fetch_log_analysis_schema(
+    client: CogniteClient, schema_space: str
+) -> dict:
+    """Fetch ArgusAILogAnalysis container from DMS and extract enum definitions.
 
+    Returns a dict with allowed values and defaults for category, severity,
+    and root_cause_code. DMS is the single source of truth for these values.
+    """
+    containers = client.data_modeling.containers.retrieve(
+        ids=[(schema_space, "ArgusAILogAnalysis")]
+    )
+    if not containers:
+        raise ValueError(
+            f"ArgusAILogAnalysis container not found in space {schema_space}. "
+            "Ensure the data model is deployed."
+        )
+    container = containers[0]
 
-class AnalysisSeverity(str, Enum):
-    critical = "critical"
-    high = "high"
-    medium = "medium"
-    low = "low"
+    schema: dict = {
+        "valid_categories": set(),
+        "valid_severities": set(),
+        "valid_root_cause_codes": set(),
+        "category_list": [],
+        "severity_list": [],
+        "rca_catalog_lines": [],
+    }
 
+    for prop_name, prop in container.properties.items():
+        if not isinstance(prop.type, DmsEnum):
+            continue
+        enum_type = prop.type
+        values = list(enum_type.values.keys())
+        # DMS rejects writing the unknownValue explicitly — it is a read-side fallback
+        # applied automatically when the property is null/unset.
+        unknown_val = enum_type.unknown_value
 
-def _load_rca_catalog() -> dict[str, str]:
-    """Load the RCA catalog from the YAML file packaged alongside this handler."""
-    catalog_path = Path(__file__).parent / "extractor_rca_catalog.yaml"
-    with open(catalog_path) as f:
-        data = yaml.safe_load(f)
-    catalog = {}
-    for section in data.get("pi_extractor_root_cause_catalog", {}).values():
-        for entry in section:
-            catalog[entry["code"]] = entry["name"]
-    return catalog
+        if prop_name == "category":
+            schema["valid_categories"] = {v for v in values if v != unknown_val}
+            schema["category_list"] = [v for v in values if v != unknown_val]
+        elif prop_name == "severity":
+            schema["valid_severities"] = {v for v in values if v != unknown_val}
+            schema["severity_list"] = [v for v in values if v != unknown_val]
+        elif prop_name == "root_cause_code":
+            schema["valid_root_cause_codes"] = {v for v in values if v != unknown_val}
+            for code, ev in enum_type.values.items():
+                if code == unknown_val:
+                    continue
+                line = f"  {code}: {ev.name or code}"
+                if ev.description:
+                    line += f" - {ev.description}"
+                schema["rca_catalog_lines"].append(line)
 
-
-ROOT_CAUSE_CATALOG = _load_rca_catalog()
-
-VALID_ROOT_CAUSE_CODES = set(ROOT_CAUSE_CATALOG) | {"UNKNOWN"}
-
-
-def _format_catalog_for_prompt() -> str:
-    return "\n".join(f"  {code}: {name}" for code, name in ROOT_CAUSE_CATALOG.items())
+    return schema
 
 
 PROMPT_TEMPLATE = """\
@@ -67,9 +81,9 @@ Respond ONLY with a JSON object (no markdown fences, no explanation) with these 
 - title: short issue title (max 100 chars)
 - summary: 1-2 sentence summary
 - extended_description: detailed analysis of what happened and why
-- category: one of [connectivity, authentication, configuration, timeout, data_quality, resource, unknown, no_issues]
-- severity: one of [critical, high, medium, low]
-- root_cause_code: one of the catalog codes listed below, or "UNKNOWN" if none match
+- category: one of {category_list}
+- severity: one of {severity_list}
+- root_cause_code: one of the catalog codes listed below, or null if none match
 - root_cause_description: free-text explanation of the identified root cause
 - recommended_action: suggested remediation steps
 
@@ -89,6 +103,8 @@ def handle(client: CogniteClient, data: dict) -> dict:
     source_space = data["source_space"]
     target_space = data.get("target_space", source_space)
     pipeline_eid = data["extraction_pipeline_eid"]
+
+    schema = _fetch_log_analysis_schema(client, schema_space)
 
     chunk_view = ViewId(schema_space, "ArgusAILogChunkFile", "v1")
     analysis_view = ViewId(schema_space, "ArgusAILogAnalysis", "v1")
@@ -122,7 +138,7 @@ def handle(client: CogniteClient, data: dict) -> dict:
         print(f"Analyzing chunk: {chunk_eid}")
 
         if _is_clean_run(chunk_props):
-            analysis = _no_issues_analysis()
+            analysis = _no_issues_analysis(schema)
         else:
             try:
                 content = _download_file_content(client, NodeId(chunk.space, chunk_eid))
@@ -137,7 +153,9 @@ def handle(client: CogniteClient, data: dict) -> dict:
                 run_status=chunk_props.get("run_status", "unknown"),
                 error_count=chunk_props.get("error_count", 0),
                 warning_count=chunk_props.get("warning_count", 0),
-                rca_catalog=_format_catalog_for_prompt(),
+                category_list=schema["category_list"],
+                severity_list=schema["severity_list"],
+                rca_catalog="\n".join(schema["rca_catalog_lines"]),
                 log_content=content,
             )
 
@@ -146,7 +164,7 @@ def handle(client: CogniteClient, data: dict) -> dict:
                     agent_external_id=agent_eid,
                     messages=Message(prompt),
                 )
-                analysis = _parse_agent_response(response.text)
+                analysis = _parse_agent_response(response.text, schema)
             except Exception as exc:
                 msg = f"Agent error for {chunk_eid}: {exc}"
                 print(msg)
@@ -262,26 +280,31 @@ def _download_file_content(client: CogniteClient, node_id: NodeId) -> str:
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
-ANALYSIS_DEFAULTS = {
-    "title": "Untitled Analysis",
-    "summary": "",
-    "extended_description": "",
-    "category": AnalysisCategory.unknown.value,
-    "severity": AnalysisSeverity.medium.value,
-    "root_cause_code": "UNKNOWN",
-    "root_cause_description": "",
-    "recommended_action": "",
-}
+
+def _analysis_defaults(schema: dict) -> dict:
+    """Build default analysis dict from DMS schema."""
+    return {
+        "title": "Untitled Analysis",
+        "summary": "",
+        "extended_description": "",
+        "category": None,
+        "severity": None,
+        "root_cause_code": None,
+        "root_cause_description": "",
+        "recommended_action": "",
+    }
 
 
-def _parse_agent_response(text: str | None) -> dict:
+def _parse_agent_response(text: str | None, schema: dict) -> dict:
     """Parse structured JSON from the agent's text response.
 
     Handles both raw JSON and JSON wrapped in markdown code fences.
-    Falls back to defaults for missing or invalid fields.
+    Validates category, severity, and root_cause_code against DMS schema.
+    Falls back to schema defaults for missing or invalid fields.
     """
+    defaults = _analysis_defaults(schema)
     if not text:
-        return dict(ANALYSIS_DEFAULTS)
+        return dict(defaults)
 
     raw = text.strip()
 
@@ -293,31 +316,27 @@ def _parse_agent_response(text: str | None) -> dict:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
         return {
-            **ANALYSIS_DEFAULTS,
+            **defaults,
             "title": "Parse Error",
             "summary": "Could not parse agent response as JSON.",
             "extended_description": text,
         }
 
     result = {}
-    for key, default in ANALYSIS_DEFAULTS.items():
+    for key, default in defaults.items():
         result[key] = parsed.get(key, default)
 
-    try:
-        result["category"] = AnalysisCategory(result["category"]).value
-    except ValueError:
-        result["category"] = ANALYSIS_DEFAULTS["category"]
+    if result["category"] not in schema["valid_categories"]:
+        result["category"] = None
 
-    try:
-        result["severity"] = AnalysisSeverity(result["severity"]).value
-    except ValueError:
-        result["severity"] = ANALYSIS_DEFAULTS["severity"]
+    if result["severity"] not in schema["valid_severities"]:
+        result["severity"] = None
 
-    code = result.get("root_cause_code", "UNKNOWN")
-    if code not in VALID_ROOT_CAUSE_CODES:
+    code = result.get("root_cause_code")
+    if code is not None and code not in schema["valid_root_cause_codes"]:
         if not result.get("root_cause_description"):
             result["root_cause_description"] = code
-        result["root_cause_code"] = "UNKNOWN"
+        result["root_cause_code"] = None
 
     return result
 
@@ -331,15 +350,20 @@ def _is_clean_run(chunk_props: dict) -> bool:
     )
 
 
-def _no_issues_analysis() -> dict:
+def _no_issues_analysis(schema: dict) -> dict:
     """Return the standard analysis dict for a clean run."""
+    category = (
+        "no_issues"
+        if "no_issues" in schema["valid_categories"]
+        else None
+    )
     return {
         "title": "No issues",
         "summary": "",
         "extended_description": "",
-        "category": AnalysisCategory.no_issues.value,
+        "category": category,
         "severity": None,
-        "root_cause_code": "UNKNOWN",
+        "root_cause_code": None,
         "root_cause_description": "N/A",
         "recommended_action": "N/A",
     }

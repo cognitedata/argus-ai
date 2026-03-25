@@ -94,18 +94,26 @@ Source log file (CDM CogniteFile)
 ## Local development
 
 1. Copy `.env.tmpl` to `.env` and fill in your CDF credentials.
-2. Install dependencies: `pip install cognite-sdk python-dotenv`
-3. Edit `local_run.py` in the function directory with your project-specific values.
-4. Run: `python local_run.py`
+2. Install dependencies:
+   ```bash
+   pip install -r modules/argus_ai/functions/argus_ai_log_analyzer/requirements.txt \
+               -r modules/argus_ai/functions/argus_ai_log_analyzer/requirements-dev.txt
+   ```
+3. Install pre-commit hooks:
+   ```bash
+   pre-commit install
+   ```
+4. Edit `local_run.py` in the function directory with your project-specific values.
+5. Run: `python local_run.py`
 
 ## Releasing a new version
 
 1. Merge changes to `main`.
-2. Create and push a tag:
+2. Create and push a tag (increment from the previous release):
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v<new-version>
+git push origin v<new-version>
 ```
 
 3. The `release.yaml` workflow creates a GitHub Release with `packages.zip` and `checksum.txt`.
@@ -113,4 +121,4 @@ git push origin v1.0.0
 
 ## Reference data
 
-The `modules/argus_ai/functions/argus_ai_log_analyzer/extractor_rca_catalog.yaml` file contains a structured catalog of known PI extractor root causes, log signatures, and mitigations. It is loaded dynamically by the analyzer handler at runtime and also drives the `root_cause_code` enum values in the data model.
+Category, severity, and root cause code allowed values are defined in the DMS schema (`LogAnalysis.Container.yaml`) and are the single source of truth. The analyzer handler fetches these from the DMS API at runtime, so changes to the schema take effect without redeploying the function.
