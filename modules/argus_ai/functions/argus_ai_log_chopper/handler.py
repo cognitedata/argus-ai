@@ -1,25 +1,28 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from urllib.request import urlopen
 
 from cognite.client import CogniteClient
-from cognite.client.data_classes import Row
+from cognite.client.data_classes import Row, RowWrite
 from cognite.client.data_classes.data_modeling import (
     NodeApply,
     NodeId,
     NodeOrEdgeData,
     ViewId,
 )
+from cognite.client.data_classes.filters import Equals
 
 COGNITE_FILE_SOURCE = ViewId("cdf_cdm", "CogniteFile", "v1")
+
 
 class RunStatus(StrEnum):
     CRASHED = "crashed"
     CLEAN = "clean"
     UNKNOWN = "unknown"
+
 
 START_MARKERS = [
     "Connecting to PI Server",
@@ -39,29 +42,162 @@ _HOST_RE = re.compile(r"Connecting to PI Server \(using AF SDK .+?\):\s*(.+)")
 _MEMBER_RE = re.compile(
     r"Connected to PI Collective .+?, member (.+?)\. Version:"
 )
+_SOURCE_RE = re.compile(r"^\[.+\s+(\w{3})\]\s+\[([^\]]+)\]")
+_SOURCE_FILE_RE = re.compile(r"^log(\d{8})\.(txt|log)$")
+_SOURCE_FILE_FORMAT = "log{YYYYMMDD}.txt / log{YYYYMMDD}.log"
 
 
 def handle(client: CogniteClient, data: dict) -> dict:
-    """Segments filtered extractor logs into per-run chunks.
+    """Segments raw extractor logs into per-run chunks.
 
-    Monitors a CDM file node for changes, downloads the filtered log,
-    splits it into complete extractor runs, and uploads each run as a
-    CDM ArgusAILogChunkFile node.
+    Supports three invocation modes:
+    - Scan-space (schedule-driven): ``data`` contains ``source_space`` but no
+      ``source_file_name`` / ``source_file_external_id`` / ``items``. The
+      function lists all CogniteFile nodes in the space whose name matches
+      ``log{YYYYMMDD}.txt``, sorts them chronologically, and processes each
+      one. Use ``max_files`` to limit how many files with new or changed
+      content are processed per invocation. Files already up-to-date (version
+      unchanged) are checked cheaply and do not count against the limit.
+      Pass ``-1`` or omit the key to process all changed files.
+    - Batch (from a dataModeling workflow trigger): ``data`` contains an
+      ``items`` list of CogniteFile nodes. Items are sorted chronologically
+      and processed in order; tail files are automatically excluded.
+    - Direct (manual / testing): ``data`` contains a single
+      ``source_file_name`` or ``source_file_external_id`` plus
+      ``source_space``.
+
+    Line filtering (previously handled by Fluent Bit on the VM) is applied
+    inline: DBG-level lines and PiExtractor.BackFiller source lines are
+    excluded before segmentation.
+
+    Self-healing: if a file's version is unchanged but its chunks have been
+    deleted, the function resets its state and reprocesses from scratch.
+
+    Day-boundary continuity: on the first invocation for a new daily file,
+    the previous day's tail file (if present) is prepended so that runs
+    spanning midnight are captured correctly.
     """
-    source_eid = data["source_file_external_id"]
-    source_space = data["source_space"]
     schema_space = data["schema_space"]
     raw_db = data.get("raw_database", "log_processor")
     raw_table = data.get("raw_table", "state")
-    target_space = data.get("target_space", source_space)
+    target_space_override = data.get("target_space")
     default_pipeline_eid = data.get("default_pipeline_eid", "UNKNOWN_PIPELINE")
+    max_files: int | None = data.get("max_files")
+    if max_files == -1:
+        max_files = None
 
     _ensure_raw_storage(client, raw_db, raw_table)
 
+    if "items" in data:
+        raw_items = data["items"]
+        # Resolve the file name for each item (needed for format check, sort,
+        # and tail file logic). Try item properties first (available when the
+        # workflow trigger is configured to select the name field); fall back
+        # to a CDF lookup when not present.
+        resolved: list[tuple[str, str, str | None]] = []
+        for item in raw_items:
+            name = _extract_name_from_item(item) or _get_file_name(
+                client, item["space"], item["externalId"]
+            )
+            resolved.append((item["space"], item["externalId"], name))
+
+        # Keep only files whose name matches the required format; sort by date.
+        files = sorted(
+            [r for r in resolved if _date_suffix(r[2]) is not None],
+            key=lambda r: _date_suffix(r[2]),  # type: ignore[arg-type]
+        )
+    elif "source_file_name" in data or "source_file_external_id" in data:
+        source_space = data["source_space"]
+        if "source_file_name" in data:
+            source_name = data["source_file_name"]
+            node = _find_node_by_name(client, source_space, source_name)
+            if node is None:
+                msg = (
+                    f"No CogniteFile node found with name '{source_name}'"
+                    f" in space '{source_space}'"
+                )
+                print(f"ERROR: {msg}")
+                return {"status": "error", "message": msg}
+            files = [(source_space, node.external_id, source_name)]
+        else:
+            source_eid = data["source_file_external_id"]
+            # Name is not known; _process_file will fetch it from CDF.
+            files = [(source_space, source_eid, None)]
+    elif "source_space" in data:
+        # Scan-space mode: discover all conforming files in the space.
+        source_space = data["source_space"]
+        files = _list_source_files_in_space(client, source_space)
+        if not files:
+            print(
+                f"INFO: No log{{YYYYMMDD}}.{{txt|log}} files found in space '{source_space}'"
+            )
+            return {"status": "ok", "results": []}
+    else:
+        raise ValueError(
+            "Payload must contain one of: 'items' (batch), 'source_file_name',"
+            " 'source_file_external_id' (direct), or 'source_space' (scan-space)."
+        )
+
+    results = []
+    processed_count = 0
+    for source_space, source_eid, source_name in files:
+        target_space = target_space_override or source_space
+        result = _process_file(
+            client=client,
+            source_space=source_space,
+            source_eid=source_eid,
+            source_name=source_name,
+            schema_space=schema_space,
+            target_space=target_space,
+            raw_db=raw_db,
+            raw_table=raw_table,
+            default_pipeline_eid=default_pipeline_eid,
+        )
+        results.append(result)
+        if result.get("status") != "no_changes":
+            processed_count += 1
+        if max_files is not None and processed_count >= max_files:
+            break
+
+    if len(results) == 1:
+        return results[0]
+    return {"status": "ok", "results": results}
+
+
+# ---------------------------------------------------------------------------
+# Per-file processing
+# ---------------------------------------------------------------------------
+
+
+def _process_file(
+    client: CogniteClient,
+    source_space: str,
+    source_eid: str,
+    source_name: str | None,
+    schema_space: str,
+    target_space: str,
+    raw_db: str,
+    raw_table: str,
+    default_pipeline_eid: str,
+) -> dict:
+    # Resolve name if not already known (e.g. direct invocation with EID only).
+    if source_name is None:
+        source_name = _get_file_name(client, source_space, source_eid)
+
+    if source_name is None or _date_suffix(source_name) is None:
+        print(
+            f"WARNING: could not resolve a file name matching the required"
+            f" format '{_SOURCE_FILE_FORMAT}' for '{source_eid}'."
+            " Only this format is supported. Day-boundary continuity"
+            " (tail file logic) will be skipped for this file."
+        )
+
     cdm_node = _get_cdm_node(client, source_space, source_eid)
     if cdm_node is None:
+        print(f"ERROR: Source node not found: {source_space}/{source_eid}")
         return {
             "status": "error",
+            "source_file_external_id": source_eid,
             "message": f"Source node not found: {source_space}/{source_eid}",
         }
 
@@ -69,11 +205,28 @@ def handle(client: CogniteClient, data: dict) -> dict:
     state = _load_state(client, raw_db, raw_table, source_eid)
 
     if state.get("last_file_version") == current_version:
-        print(f"No changes (version {current_version})")
-        return {"status": "no_changes", "version": current_version}
+        last_ts_check = float(state.get("last_processed_timestamp", 0.0))
+        # Only trigger self-healing when we have previously completed at least
+        # one run (last_ts > 0) but the resulting chunks are now gone.
+        if last_ts_check > 0 and not _has_existing_chunks(
+            client, target_space, schema_space, source_eid
+        ):
+            print(
+                f"Version {current_version} seen but no chunks found"
+                " — resetting state for reprocessing"
+            )
+            state = {}
+        else:
+            print(f"No changes (version {current_version})")
+            return {
+                "status": "no_changes",
+                "source_file_external_id": source_eid,
+                "version": current_version,
+            }
 
     print(
-        f"File changed: version {state.get('last_file_version')} → {current_version}"
+        f"Processing file {source_name!r}, external ID {source_eid}:"
+        f" version {state.get('last_file_version')} → {current_version}"
     )
 
     source_node_id = NodeId(source_space, source_eid)
@@ -81,20 +234,43 @@ def handle(client: CogniteClient, data: dict) -> dict:
     lines = content.splitlines()
 
     last_ts = float(state.get("last_processed_timestamp", 0.0))
+    is_first_invocation = not state
+
+    if is_first_invocation:
+        prev_tail_eid = _prev_day_tail_eid(source_name)
+        if prev_tail_eid:
+            tail_lines = _download_tail_lines(client, source_space, prev_tail_eid)
+            if tail_lines:
+                print(
+                    f"Prepending {len(tail_lines)} lines from previous day tail:"
+                    f" {prev_tail_eid}"
+                )
+                lines = tail_lines + lines
+
     new_lines = _extract_new_lines(lines, last_ts)
+    new_lines = _filter_lines(new_lines)
 
     if not new_lines:
         _save_state(client, raw_db, raw_table, source_eid, last_ts, current_version)
-        print("File changed but no new lines after last processed timestamp")
-        return {"status": "no_new_lines", "version": current_version}
+        print("File changed but no new lines after filtering")
+        return {
+            "status": "no_new_lines",
+            "source_file_external_id": source_eid,
+            "version": current_version,
+        }
 
-    print(f"Found {len(new_lines)} new lines")
+    print(f"Found {len(new_lines)} new lines after filtering")
 
-    complete_runs, has_incomplete = _segment_runs(new_lines)
+    complete_runs, trailing_lines = _segment_runs(new_lines)
     print(
         f"Segmented into {len(complete_runs)} complete runs"
-        f" (incomplete trailing: {has_incomplete})"
+        f" (incomplete trailing: {len(trailing_lines)} lines)"
     )
+
+    if trailing_lines:
+        tail_eid = _tail_file_eid(source_name)
+        print(f"Uploading tail file: {tail_eid} ({len(trailing_lines)} lines)")
+        _upload_tail_file(client, target_space, tail_eid, trailing_lines)
 
     chunks_created = []
     for run_lines in complete_runs:
@@ -117,8 +293,9 @@ def handle(client: CogniteClient, data: dict) -> dict:
 
     return {
         "status": "ok",
+        "source_file_external_id": source_eid,
         "runs_processed": len(complete_runs),
-        "runs_skipped_incomplete": 1 if has_incomplete else 0,
+        "runs_with_incomplete_trailing": 1 if trailing_lines else 0,
         "chunks_created": chunks_created,
         "new_last_processed_timestamp": datetime.fromtimestamp(
             new_last_ts, tz=timezone.utc
@@ -177,14 +354,43 @@ def _extract_new_lines(lines: list[str], last_ts: float) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Line filtering (previously handled by Fluent Bit on the VM)
+# ---------------------------------------------------------------------------
+
+
+def _filter_lines(lines: list[str]) -> list[str]:
+    """Exclude DBG-level and PiExtractor.BackFiller source lines.
+
+    Replicates the two Fluent Bit grep filters that previously ran on the VM.
+    Continuation lines (no timestamp prefix) inherit the keep/discard
+    decision of the preceding timestamped line.
+    """
+    filtered: list[str] = []
+    keep = False
+    for line in lines:
+        m = _SOURCE_RE.match(line)
+        if m:
+            level, source = m.group(1), m.group(2)
+            keep = level != "DBG" and source != "PiExtractor.BackFiller"
+            if keep:
+                filtered.append(line)
+        elif keep:
+            filtered.append(line)
+    return filtered
+
+
+# ---------------------------------------------------------------------------
 # Run segmentation
 # ---------------------------------------------------------------------------
 
 
-def _segment_runs(lines: list[str]) -> tuple[list[list[str]], bool]:
+def _segment_runs(lines: list[str]) -> tuple[list[list[str]], list[str]]:
     """Split *lines* into complete runs bounded by start/end markers.
 
-    Returns a tuple of (complete_runs, has_incomplete_trailing).
+    Returns a tuple of (complete_runs, trailing_lines) where trailing_lines
+    contains the lines of an in-progress run that has not yet reached an end
+    marker, or an empty list if no incomplete run is present. Callers should
+    persist trailing_lines as a tail file for day-boundary continuity.
     """
     runs: list[list[str]] = []
     current_run: list[str] = []
@@ -206,8 +412,8 @@ def _segment_runs(lines: list[str]) -> tuple[list[list[str]], bool]:
                 current_run = []
                 in_run = False
 
-    has_incomplete = in_run and len(current_run) > 0
-    return runs, has_incomplete
+    trailing = current_run if (in_run and current_run) else []
+    return runs, trailing
 
 
 def _match_end_marker(line: str) -> RunStatus | None:
@@ -295,7 +501,7 @@ def _unique_chunk_name(metadata: dict, existing: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Upload
+# Chunk upload
 # ---------------------------------------------------------------------------
 
 
@@ -357,6 +563,111 @@ def _upload_chunk(
 
 
 # ---------------------------------------------------------------------------
+# Tail file management
+# ---------------------------------------------------------------------------
+
+
+def _date_suffix(eid: str) -> str | None:
+    """Extract the YYYYMMDD date from a source file name, or None.
+
+    Matches both supported source file formats: ``log{YYYYMMDD}.txt`` and
+    ``log{YYYYMMDD}.log``. Returns None for tail files or non-conforming names.
+    """
+    m = _SOURCE_FILE_RE.match(eid)
+    return m.group(1) if m else None
+
+
+def _tail_file_eid(source_eid: str) -> str:
+    """Derive the tail file external ID for the given source file.
+
+    ``log20260327.txt`` → ``log20260327_tail.txt``
+    ``log20260327.log`` → ``log20260327_tail.log``
+    """
+    m = _SOURCE_FILE_RE.match(source_eid)
+    date, ext = m.group(1), m.group(2)
+    return f"log{date}_tail.{ext}"
+
+
+def _prev_day_tail_eid(source_eid: str) -> str | None:
+    """Derive the previous day's tail file external ID from today's source EID.
+
+    ``log20260327.txt`` → ``log20260326_tail.txt``
+    ``log20260327.log`` → ``log20260326_tail.log``
+    Returns None if the source EID does not match the required format.
+    """
+    m = _SOURCE_FILE_RE.match(source_eid)
+    if not m:
+        return None
+    date_str, ext = m.group(1), m.group(2)
+    date = datetime.strptime(date_str, "%Y%m%d").replace(tzinfo=timezone.utc)
+    prev = date - timedelta(days=1)
+    return f"log{prev.strftime('%Y%m%d')}_tail.{ext}"
+
+
+def _upload_tail_file(
+    client: CogniteClient, space: str, eid: str, lines: list[str]
+) -> None:
+    """Create or overwrite a plain CogniteFile node with the trailing run lines."""
+    node = NodeApply(
+        space=space,
+        external_id=eid,
+        sources=[
+            NodeOrEdgeData(
+                source=COGNITE_FILE_SOURCE,
+                properties={
+                    "name": eid,
+                    "mimeType": "text/plain",
+                },
+            ),
+        ],
+    )
+    client.data_modeling.instances.apply(nodes=[node])
+    client.files.upload_content_bytes(
+        content="\n".join(lines).encode("utf-8"),
+        instance_id=NodeId(space, eid),
+    )
+
+
+def _download_tail_lines(
+    client: CogniteClient, space: str, eid: str
+) -> list[str]:
+    """Download tail file content as lines. Returns an empty list if not found."""
+    if _get_cdm_node(client, space, eid) is None:
+        return []
+    try:
+        content = _download_file_content(client, NodeId(space, eid))
+        return content.splitlines()
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Chunk existence check (self-healing)
+# ---------------------------------------------------------------------------
+
+
+def _has_existing_chunks(
+    client: CogniteClient,
+    target_space: str,
+    schema_space: str,
+    source_eid: str,
+) -> bool:
+    """Return True if any ArgusAILogChunkFile nodes exist for this source file."""
+    chunk_view = ViewId(schema_space, "ArgusAILogChunkFile", "v1")
+    result = client.data_modeling.instances.list(
+        instance_type="node",
+        space=target_space,
+        sources=[chunk_view],
+        filter=Equals(
+            chunk_view.as_property_ref("source_file_external_id"),
+            source_eid,
+        ),
+        limit=1,
+    )
+    return len(result) > 0
+
+
+# ---------------------------------------------------------------------------
 # CDM helpers
 # ---------------------------------------------------------------------------
 
@@ -379,6 +690,89 @@ def _get_cdm_node(client: CogniteClient, space: str, external_id: str):
         nodes=[NodeId(space=space, external_id=external_id)]
     )
     return result.nodes[0] if result.nodes else None
+
+
+def _list_source_files_in_space(
+    client: CogniteClient, space: str
+) -> list[tuple[str, str, str]]:
+    """List all CogniteFile nodes in ``space`` whose name matches log{YYYYMMDD}.txt.
+
+    Returns a list of (space, external_id, name) tuples sorted chronologically
+    (oldest first). Tail files and any non-conforming names are excluded.
+    """
+    result = client.data_modeling.instances.list(
+        instance_type="node",
+        space=space,
+        sources=[COGNITE_FILE_SOURCE],
+        limit=-1,
+    )
+    files: list[tuple[str, str, str]] = []
+    for node in result:
+        props = node.properties.get(COGNITE_FILE_SOURCE) if node.properties else None
+        name = props.get("name") if props else None
+        if name and _date_suffix(name) is not None:
+            files.append((space, node.external_id, name))
+
+    files.sort(key=lambda r: _date_suffix(r[2]))  # type: ignore[arg-type]
+
+    print(
+        f"INFO: Found {len(files)} log{{YYYYMMDD}}.{{txt|log}} file(s) in space '{space}'"
+    )
+    return files
+
+
+def _find_node_by_name(client: CogniteClient, space: str, name: str):
+    """Find a CogniteFile node in the given space by its name property.
+
+    Used for direct invocation when the file's external ID is not known.
+    Returns the first matching node, or None if not found.
+    """
+    result = client.data_modeling.instances.list(
+        instance_type="node",
+        space=space,
+        sources=[COGNITE_FILE_SOURCE],
+        filter=Equals(
+            COGNITE_FILE_SOURCE.as_property_ref("name"),
+            name,
+        ),
+        limit=1,
+    )
+    return result[0] if result else None
+
+
+def _get_file_name(
+    client: CogniteClient, space: str, external_id: str
+) -> str | None:
+    """Fetch the name property of a CogniteFile node by its external ID.
+
+    Returns None if the node does not exist or has no name property.
+    """
+    result = client.data_modeling.instances.retrieve(
+        nodes=[NodeId(space=space, external_id=external_id)],
+        sources=[COGNITE_FILE_SOURCE],
+    )
+    if not result.nodes:
+        return None
+    props = result.nodes[0].properties
+    if not props:
+        return None
+    cf_props = props.get(COGNITE_FILE_SOURCE)
+    if not cf_props:
+        return None
+    return cf_props.get("name")
+
+
+def _extract_name_from_item(item: dict) -> str | None:
+    """Extract the CogniteFile name from a workflow trigger item's properties.
+
+    Returns None if the name was not included in the trigger's select clause.
+    """
+    for space_props in item.get("properties", {}).values():
+        for view_props in space_props.values():
+            name = view_props.get("name")
+            if name:
+                return name
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +813,7 @@ def _save_state(
     client.raw.rows.insert(
         db_name=db,
         table_name=table,
-        row=Row(
+        row=RowWrite(
             key=key,
             columns={
                 "last_processed_timestamp": last_ts,
