@@ -40,12 +40,22 @@ Copies `log*.log` and `log*.txt` files from the PI Extractor log directory to a 
 
 ### One-time setup
 
-**1. Copy the script to the VM**
+**1. Create the script on the VM**
 
-Place `copy_pi_logs.ps1` somewhere permanent on the VM, e.g.:
+Open PowerShell as Administrator and paste the following block. It creates the directory and writes the script file in one step — no file transfer needed:
 
+```powershell
+New-Item -ItemType Directory -Path "C:\Cognite\vm_scripts" -Force
+
+@'
+<insert full content of copy_pi_logs.ps1 here>
+'@ | Set-Content -Path "C:\Cognite\vm_scripts\copy_pi_logs.ps1" -Encoding UTF8
 ```
-C:\Cognite\vm_scripts\copy_pi_logs.ps1
+
+Replace `<insert full content of copy_pi_logs.ps1 here>` with the actual contents of `copy_pi_logs.ps1` from this repository. Verify the file was created:
+
+```powershell
+Get-Content "C:\Cognite\vm_scripts\copy_pi_logs.ps1"
 ```
 
 **2. Register as a startup task**
@@ -53,16 +63,32 @@ C:\Cognite\vm_scripts\copy_pi_logs.ps1
 Open PowerShell as Administrator and run:
 
 ```powershell
-schtasks /Create /SC ONSTART /TN "ArgusAI-LogCopy" /TR "powershell -NonInteractive -File C:\Cognite\vm_scripts\copy_pi_logs.ps1" /RU SYSTEM /F
+schtasks /Create /SC ONSTART /TN "ArgusAI-LogCopy" /TR "powershell -NonInteractive -ExecutionPolicy Bypass -File C:\Cognite\vm_scripts\copy_pi_logs.ps1" /RU SYSTEM /F
 ```
+
+> **Important**: `-ExecutionPolicy Bypass` is required. Without it, the `SYSTEM` account's default execution policy (`Restricted`) will silently prevent the script from running, and the task will exit immediately with `Status: Ready` instead of `Status: Running`.
 
 This registers the script to launch automatically on every system startup under the `SYSTEM` account (no user login required). The infinite loop inside the script handles the 10-minute interval from there.
 
 To use a different interval, append `-IntervalMin <N>` to the `/TR` value:
 
 ```powershell
-schtasks /Create /SC ONSTART /TN "ArgusAI-LogCopy" /TR "powershell -NonInteractive -File C:\Cognite\vm_scripts\copy_pi_logs.ps1 -IntervalMin 5" /RU SYSTEM /F
+schtasks /Create /SC ONSTART /TN "ArgusAI-LogCopy" /TR "powershell -NonInteractive -ExecutionPolicy Bypass -File C:\Cognite\vm_scripts\copy_pi_logs.ps1 -IntervalMin 5" /RU SYSTEM /F
 ```
+
+**3. Start immediately without rebooting**
+
+```powershell
+schtasks /Run /TN "ArgusAI-LogCopy"
+```
+
+Wait a few seconds, then verify the status is `Running` (not `Ready`):
+
+```powershell
+schtasks /Query /TN "ArgusAI-LogCopy" /FO LIST
+```
+
+If the status shows `Ready` immediately after running, the script exited — check that the file exists at `C:\Cognite\vm_scripts\copy_pi_logs.ps1` and that `-ExecutionPolicy Bypass` is present in the task definition.
 
 **3. Update the File Extractor config**
 
@@ -84,4 +110,4 @@ schtasks /Delete /TN "ArgusAI-LogCopy" /F          # remove
 
 ### Logs
 
-`robocopy` appends its output to `$DestDir\copy_log.txt` on every run. Check this file to verify copies are completing successfully. Exit codes 0–7 are normal; 8 or above indicate errors.
+`robocopy` output is printed to stdout, which Task Scheduler captures in its last-run log. Exit codes 0–7 are normal (files copied or already up to date); 8 or above indicate errors and will trigger a warning message in the output.

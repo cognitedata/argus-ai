@@ -48,7 +48,7 @@ while ($true) {
     $timestamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     Write-Host "$timestamp Copying log files..."
 
-    robocopy $SourceDir $DestDir "log*.log" "log*.txt" /Z /R:1 /W:1 /NP /LOG+:"$DestDir\copy_log.txt"
+    robocopy $SourceDir $DestDir "log*.log" "log*.txt" /Z /R:1 /W:1 /NP
 
     $exitCode = $LASTEXITCODE
     if ($exitCode -ge 8) {
