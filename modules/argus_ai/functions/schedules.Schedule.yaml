@@ -1,0 +1,29 @@
+- name: "argus-ai-log-chopper-every-5min"
+  functionExternalId: "argus_ai_log_chopper"
+  description: "Chop extractor logs into per-run chunks every 5 minutes"
+  cronExpression: "*/5 * * * *"
+  data:
+    source_file_external_id: "df2a72f48eeda33af7a977939bdf2dadda6f0914"
+    source_space: "argus_ai_PI-EXT-PIPELINE-PREPROD"
+    schema_space: "argus_ai_schema_space"
+    raw_database: "log_processor"
+    raw_table: "state"
+    target_space: "argus_ai_node_space"
+    default_pipeline_eid: "PI-EXT-PIPELINE-PREPROD"
+  authentication:
+    clientId: "{{function_clientId}}"
+    clientSecret: "{{function_clientSecret}}"
+
+- name: "argus-ai-log-analyzer-every-15min"
+  functionExternalId: "argus_ai_log_analyzer"
+  description: "Analyze log chunks with AI agent every 15 minutes"
+  cronExpression: "*/15 * * * *"
+  data:
+    agent_external_id: "223d0bec-a6af-4d8e-8683-c1c36e487958"
+    schema_space: "argus_ai_schema_space"
+    source_space: "argus_ai_node_space"
+    target_space: "argus_ai_node_space"
+    extraction_pipeline_eid: "PI-EXT-PIPELINE-PREPROD"
+  authentication:
+    clientId: "{{function_clientId}}"
+    clientSecret: "{{function_clientSecret}}"

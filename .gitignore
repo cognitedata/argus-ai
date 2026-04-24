@@ -61,7 +61,7 @@ cython_debug/
 pyrightconfig.json
 
 ### Environments ###
-.env
+.env.*
 *.env
 .venv
 .local/

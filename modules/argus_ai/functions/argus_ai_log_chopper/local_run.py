@@ -33,23 +33,35 @@ def get_client() -> tuple[CogniteClient, ClientConfig]:
         print(f"\nConnected to {client.config.project.upper()}")
     return client, cnf
 
+# NOTE:
+# Invocation mode is determined by which keys are present:
+#   - Neither "source_file_name" nor "source_file_external_id" → scan-space mode:
+#     discovers and processes all changed log{YYYYMMDD}.txt files in source_space.
+#     Use "max_files" to limit how many are processed per run (omit for no limit).
+#   - "source_file_external_id" or "source_file_name" → direct mode: single file only.
+#   - "items" → batch mode: list of CogniteFile node references from a workflow trigger, 
+#     triggered when a CDF workflow calls the function directly
+# END NOTE
 
 data: Dict[str, Any] = {
-    "source_file_external_id": "<your-source-file-external-id>",
-    "source_space": "<your-node-space>",
+    # "source_file_name": "log202603ss27.txt", 
+    "source_space": "argus_ai_PI-EXT-PIPELINE-PREPROD",
     "schema_space": "argus_ai_schema_space",
+    "max_files": None,
     "raw_database": "log_processor",
     "raw_table": "state",
-    "target_space": "<your-node-space>",
-    "default_pipeline_eid": "<your-pipeline-external-id>",
+    "target_space": "argus_ai_node_space",
+    "default_pipeline_eid": "PI-EXT-PIPELINE-PREPROD",
 }
+
 
 
 if __name__ == "__main__":
     tracemalloc.start()
 
     client, cnf = get_client()
-    handle(data=data, client=client)
+    result = handle(data=data, client=client)
+    print(f"\nResult: {result}")
 
     print(
         "\nPeak memory:",

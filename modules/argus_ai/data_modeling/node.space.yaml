@@ -1,0 +1,3 @@
+space: {{ instanceSpace }}
+name: {{ instanceSpace }}
+description: Instance space for Argus AI data model nodes.

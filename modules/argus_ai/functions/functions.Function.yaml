@@ -9,7 +9,7 @@
 
 - externalId: argus_ai_log_chopper
   name: Argus AI Log Chopper
-  description: Monitors a filtered extractor log file for changes, segments it into per-run chunks using start/end markers, and uploads each chunk as a CDM LogChunkFile node with extracted metadata.
+  description: Monitors raw extractor log files for changes, applies inline filtering (DBG and BackFiller exclusion), handles day-boundary continuity via tail files, segments logs into per-run chunks, and uploads each chunk as a CDM LogChunkFile node. Supports both direct invocation and batch invocation from a dataModeling workflow trigger.
   owner: Argus AI
   functionPath: "handler.py"
   metadata:
